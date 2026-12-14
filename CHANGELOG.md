@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Docker Compose での Linux 運用と、スキャン状態・設定・ジョブ・PDF を管理する Web UI を追加。Web UI は初期設定で loopback に bind し、パスワード認証なしで動作する。
+- Web UI からのスキャン要求を既存 daemon に渡し、ネットワーク接続と USB 接続の両方でスキャナー操作を直列化する。
 - **Resolution can be set over Wi-Fi**: 150, 200, 300 or 600 dpi, with the
   `resolution` setting that until now applied only over USB. 300 stays the
   default. At 600 dpi a side no longer fits ScanSnap Home's 3 MB read, so the

@@ -1,0 +1,19 @@
+services:
+  panelbeater:
+    build: .
+    restart: unless-stopped
+    # iX1500 の探索とボタン通知はブロードキャスト通信を使う。
+    # Linux の host networking で daemon にパケットを届ける。
+    network_mode: host
+    command: ["serve", "--web-ui"]
+    environment:
+      PANELBEATER_CONFIG: /config/config
+      PANELBEATER_OUTPUT_DIR: /scans
+      PANELBEATER_STAGING_DIR: /scans/.staging
+      PANELBEATER_WEBUI_HOST: ${PANELBEATER_WEBUI_HOST:-127.0.0.1}
+      PANELBEATER_WEBUI_PORT: ${PANELBEATER_WEBUI_PORT:-8765}
+      PANELBEATER_WEBUI_ALLOWED_HOSTS: "${PANELBEATER_WEBUI_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}"
+    volumes:
+      - ./config:/config
+      - ./scans:/scans
+    user: "${PANELBEATER_UID:-10001}:${PANELBEATER_GID:-10001}"
