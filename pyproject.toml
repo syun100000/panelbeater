@@ -39,3 +39,6 @@ panelbeater = "panelbeater.cli:main"
 
 [tool.setuptools]
 packages = ["panelbeater", "panelbeater.usb"]
+
+[tool.setuptools.package-data]
+panelbeater = ["web/*.html"]

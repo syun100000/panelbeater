@@ -24,6 +24,7 @@ import socket
 import tempfile
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 from . import night, output
@@ -64,7 +65,7 @@ def usb_cable_present() -> bool:
     return False
 
 
-def serve(cfg: Config, host: str, log=print) -> int:
+def serve(cfg: Config, host: str, log=print, web_ui: bool = False) -> int:
     host_id = cfg.host_id
     hid = bytes.fromhex(host_id)
     ip, mac, _ = local_ip_and_mac(host)
@@ -92,6 +93,34 @@ def serve(cfg: Config, host: str, log=print) -> int:
     registered = [False]
     last_active = [time.monotonic()]
     last_registered = [0.0]
+    status_lock = threading.Lock()
+    last_hardware = {
+        "reachable": None,
+        "paper_loaded": None,
+        "panel_asleep": None,
+        "updated_at": None,
+    }
+    ui = None
+    ui_state = None
+
+    if web_ui:
+        from .webui import WebUI
+
+        def status_provider() -> dict:
+            with status_lock:
+                status = dict(last_hardware)
+            status.update(
+                {
+                    "transport": "network",
+                    "scanner": host,
+                    "registered": registered[0],
+                }
+            )
+            return status
+
+        ui = WebUI(cfg, "network", status_provider, log=log)
+        ui.start()
+        ui_state = ui.state
 
     def keepalive() -> None:
         """Renew the registration mid-scan, if one is due.
@@ -118,7 +147,9 @@ def serve(cfg: Config, host: str, log=print) -> int:
         else:
             log(f"  registration renewal mid-scan refused (status {status})")
 
-    def do_scan(source: str, paper: bool | None = None) -> None:
+    def do_scan(
+        source: str, paper: bool | None = None, job_id: str | None = None
+    ) -> None:
         """Run one scan, from whichever path noticed the press first.
 
         Both paths can see the same press, so this has to be idempotent. `busy`
@@ -133,14 +164,29 @@ def serve(cfg: Config, host: str, log=print) -> int:
         while naming the document it had just produced.
         """
         if not busy.acquire(blocking=False):
+            if ui_state and job_id:
+                ui_state.fail(job_id, "別のスキャンが実行中です")
             return
         try:
             if time.monotonic() - last_done[0] < 5.0:
+                if ui_state and job_id:
+                    ui_state.fail(job_id, "直前のスキャンから5秒待ってください")
                 return
+            if ui_state:
+                job_id = ui_state.start_scan(source, job_id)
+                if job_id is None:
+                    return
             detail = "" if paper is None else f" (paper_loaded={paper})"
             log(f"[{stamp()}] SCAN BUTTON PRESSED via {source}{detail}")
             last_active[0] = time.monotonic()
             pages, work = capture(cfg, host, host_id, log=log, keepalive=keepalive)
+        except Exception as exc:
+            if ui_state:
+                ui_state.fail(
+                    job_id,
+                    f"スキャンに失敗しました: {type(exc).__name__}: {exc}",
+                )
+            raise
         finally:
             last_done[0] = time.monotonic()
             busy.release()
@@ -149,11 +195,19 @@ def serve(cfg: Config, host: str, log=print) -> int:
             # rather than abandon it. The PDF is written to staging before the
             # hook runs, so even a hard kill leaves a recoverable document
             # there, and the next start files it.
+            if ui_state:
+                ui_state.processing(job_id)
             threading.Thread(
-                target=postprocess, args=(cfg, pages, work), kwargs={"log": log}
+                target=postprocess,
+                args=(cfg, pages, work),
+                kwargs={"log": log, "job_id": job_id, "ui_state": ui_state},
             ).start()
         elif work:
             cleanup(work)
+            if ui_state:
+                ui_state.complete(job_id, None)
+        elif ui_state:
+            ui_state.complete(job_id, None)
 
     def notice_server():
         """Listen for the scanner's UDP notices.
@@ -285,12 +339,24 @@ def serve(cfg: Config, host: str, log=print) -> int:
                 # a press then hangs the panel on "Scanning..." for as long as
                 # it takes somebody to restart the service. Observed lasting 25
                 # hours.
+                if ui_state and ui_state.has_pending():
+                    wake("Web UI scan requested")
+                    continue
                 if reregister.is_set():
                     reregister.clear()
                     wake("scanner rebooted")
                     continue
                 try:
                     g = hw_status(host, mac)
+                    with status_lock:
+                        last_hardware.update(
+                            {
+                                "reachable": True,
+                                "paper_loaded": not bool(g[3] & 0x80),
+                                "panel_asleep": bool(g[4] & 0x80),
+                                "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                            }
+                        )
                     # An awake panel means somebody touched it. The grace
                     # period is because the panel is still lit for a while
                     # after we stop registering, and waking at once would just
@@ -309,6 +375,8 @@ def serve(cfg: Config, host: str, log=print) -> int:
                         wake("panel touched")
                         continue
                 except OSError:
+                    with status_lock:
+                        last_hardware.update({"reachable": False, "updated_at": datetime.now().astimezone().isoformat(timespec="seconds")})
                     pass
                 time.sleep(2.0)
                 continue
@@ -367,7 +435,14 @@ def serve(cfg: Config, host: str, log=print) -> int:
                     log(f"[{stamp()}] no reply to registration")
             except OSError as exc:
                 registered[0] = False
+                with status_lock:
+                    last_hardware.update({"reachable": False, "updated_at": datetime.now().astimezone().isoformat(timespec="seconds")})
                 log(f"[{stamp()}] cannot reach scanner: {exc}")
+
+            if ui_state and registered[0]:
+                if ui_state.has_pending():
+                    do_scan("Web UI")
+                    continue
 
             # Poll for the button between registrations. Once a network host is
             # registered the scanner reports the press here and stops setting
@@ -381,14 +456,29 @@ def serve(cfg: Config, host: str, log=print) -> int:
                 try:
                     g = hw_status(host, mac)
                 except OSError:
+                    with status_lock:
+                        last_hardware.update({"reachable": False, "updated_at": datetime.now().astimezone().isoformat(timespec="seconds")})
                     time.sleep(1.0)
                     continue
+                with status_lock:
+                    last_hardware.update(
+                        {
+                            "reachable": True,
+                            "paper_loaded": not bool(g[3] & 0x80),
+                            "panel_asleep": bool(g[4] & 0x80),
+                            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                        }
+                    )
                 pressed = bool(len(g) > 4 and g[4] & 0x01)
                 if pressed and not was_pressed:
                     do_scan("button poll", paper=not (g[3] & 0x80))
                     was_pressed = False
                     break
                 was_pressed = pressed
+                if ui_state and ui_state.has_pending():
+                    do_scan("Web UI")
+                    was_pressed = False
+                    break
                 # A boot notice means the scanner just came up and belongs to
                 # nobody. Re-register at once; waiting out the interval is what
                 # loses the first press after a power cycle.
@@ -398,6 +488,9 @@ def serve(cfg: Config, host: str, log=print) -> int:
             reregister.clear()
     except KeyboardInterrupt:
         log("")
+    finally:
+        if ui:
+            ui.stop()
     return 0
 
 
@@ -453,12 +546,26 @@ def capture(
     return pages, work
 
 
-def postprocess(cfg: Config, pages: list[str], work: Path | None, log=print):
+def postprocess(
+    cfg: Config,
+    pages: list[str],
+    work: Path | None,
+    log=print,
+    job_id: str | None = None,
+    ui_state=None,
+):
     """Assemble, OCR, name and file. Runs off the registration loop."""
     try:
-        return output.finish(pages, time.strftime("%Y%m%d-%H%M%S"), cfg, log=log)
+        result = output.finish(
+            pages, time.strftime("%Y%m%d-%H%M%S"), cfg, log=log
+        )
+        if ui_state:
+            ui_state.complete(job_id, result)
+        return result
     except Exception as exc:  # noqa: BLE001 -- a worker must never die silently
         log(f"  post-processing failed: {type(exc).__name__}: {exc}")
+        if ui_state:
+            ui_state.fail(job_id, f"PDF 作成に失敗しました: {type(exc).__name__}: {exc}")
         return None
     finally:
         if work:

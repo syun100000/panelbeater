@@ -191,12 +191,12 @@ def cmd_serve(args, cfg: Config) -> int:
         from .usb.daemon import serve as usb_serve
 
         print("transport: usb")
-        return usb_serve(cfg)
+        return usb_serve(cfg, web_ui=args.web_ui)
     from .daemon import serve
 
     print("transport: network")
     host = resolve_scanner(cfg, args.scanner)
-    return serve(cfg, host)
+    return serve(cfg, host, web_ui=args.web_ui)
 
 
 def cmd_config(args, cfg: Config) -> int:
@@ -271,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_scan)
 
     p = sub.add_parser("serve", help="keep the panel alive and scan on button press")
+    p.add_argument("--web-ui", action="store_true", help="管理用 Web UI も起動する")
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("config", help="show or create the configuration file")
@@ -285,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args, cfg)
     except KeyboardInterrupt:
         return 130
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"panelbeater: {exc}", file=sys.stderr)
         return 1
 

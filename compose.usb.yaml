@@ -1,0 +1,10 @@
+services:
+  panelbeater:
+    # スキャナーを USB 接続する場合に `-f compose.usb.yaml` を追加する。
+    # SCANNER_USB_GID は /dev/bus/usb node を所有する group ID に合わせる。
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+    group_add:
+      - "${SCANNER_USB_GID:?Set SCANNER_USB_GID to the scanner USB device group ID}"
+    device_cgroup_rules:
+      - "c 189:* rmw"

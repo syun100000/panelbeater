@@ -30,6 +30,7 @@ import socket
 import tempfile
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .. import output
@@ -166,7 +167,7 @@ def finish_batch(dev: Ix1500, log=print) -> None:
         log(f"[{stamp()}] could not finish the batch: {exc}")
 
 
-def serve(cfg: Config, log=print) -> int:
+def serve(cfg: Config, log=print, web_ui: bool = False) -> int:
     try:
         dev = Ix1500()
     except ScannerBusy as exc:
@@ -210,6 +211,15 @@ def serve(cfg: Config, log=print) -> int:
 
     was_pressed = False
     lost = 0
+    status_lock = threading.Lock()
+    last_hardware = {
+        "reachable": None,
+        "paper_loaded": None,
+        "panel_asleep": None,
+        "updated_at": None,
+    }
+    ui = None
+    ui_state = None
     # Seconds between the extra arms after the scanner comes back on USB.
     # Arming once is not enough there: the scanner appears on USB well before
     # it has finished booting (17s before its network boot notice, 26 Nov
@@ -223,12 +233,33 @@ def serve(cfg: Config, log=print) -> int:
         return time.monotonic() + rearm if rearm else None
 
     next_rearm = next_arm_due()
+
+    if web_ui:
+        from ..webui import WebUI
+
+        def status_provider() -> dict:
+            with status_lock:
+                status = dict(last_hardware)
+            status.update({"transport": "usb", "scanner": "USB (04c5:159f)"})
+            return status
+
+        ui = WebUI(cfg, "usb", status_provider, log=log)
+        ui.start()
+        ui_state = ui.state
+
     try:
         while True:
             try:
                 g, _ = dev.hw_status(0x30)
                 lost = 0
             except Exception:  # noqa: BLE001 -- transient USB hiccup
+                with status_lock:
+                    last_hardware.update(
+                        {
+                            "reachable": False,
+                            "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                        }
+                    )
                 # Cycling the ADF cover powers the scanner off, and it comes
                 # back with a NEW usb device number, leaving the old handle
                 # permanently dead. Without reconnecting, the daemon stays
@@ -288,11 +319,35 @@ def serve(cfg: Config, log=print) -> int:
                 time.sleep(0.5)
                 continue
 
+            with status_lock:
+                last_hardware.update(
+                    {
+                        "reachable": True,
+                        "paper_loaded": not bool(g[3] & HOPPER_EMPTY_MASK),
+                        "panel_asleep": bool(g[4] & 0x80),
+                        "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    }
+                )
+
+            if ui_state and ui_state.has_pending():
+                job_id = ui_state.take_scan_request()
+                if job_id:
+                    scan_once(
+                        cfg,
+                        dev,
+                        log=log,
+                        ui_state=ui_state,
+                        source="Web UI",
+                        job_id=job_id,
+                    )
+                    was_pressed = False
+                    continue
+
             pressed = bool(g[4] & SCAN_SW_MASK)
             if pressed and not was_pressed:
                 paper = not bool(g[3] & HOPPER_EMPTY_MASK)
                 log(f"[{stamp()}] SCAN BUTTON PRESSED (paper_loaded={paper})")
-                scan_once(cfg, dev, log=log)
+                scan_once(cfg, dev, log=log, ui_state=ui_state, source="ScanSnap")
                 was_pressed = False
                 continue
             was_pressed = pressed
@@ -303,10 +358,20 @@ def serve(cfg: Config, log=print) -> int:
             time.sleep(poll_ms / 1000.0)
     except KeyboardInterrupt:
         log("")
+    finally:
+        if ui:
+            ui.stop()
     return 0
 
 
-def scan_once(cfg: Config, dev: Ix1500, log=print) -> None:
+def scan_once(
+    cfg: Config,
+    dev: Ix1500,
+    log=print,
+    ui_state=None,
+    source: str = "ScanSnap",
+    job_id: str | None = None,
+) -> None:
     """Scan the hopper, then hand the pages to a worker to assemble and name.
 
     The scan itself is synchronous: the scanner is waiting on us and a second
@@ -314,6 +379,10 @@ def scan_once(cfg: Config, dev: Ix1500, log=print) -> None:
     rename hook can take minutes, and the panel should be usable again as soon
     as the paper has gone through.
     """
+    if ui_state:
+        job_id = ui_state.start_scan(source, job_id)
+        if job_id is None:
+            return
     work = Path(tempfile.mkdtemp(prefix="panelbeater-"))
     try:
         scanner = UsbScanner(
@@ -341,13 +410,24 @@ def scan_once(cfg: Config, dev: Ix1500, log=print) -> None:
     pages = sorted(str(p) for p in work.glob("page-*.jpg")) if sides else []
     if not pages:
         shutil.rmtree(work, ignore_errors=True)
+        if ui_state:
+            ui_state.complete(job_id, None)
         return
+
+    if ui_state:
+        ui_state.processing(job_id)
 
     def finish():
         try:
-            output.finish(pages, time.strftime("%Y%m%d-%H%M%S"), cfg, log=log)
+            result = output.finish(
+                pages, time.strftime("%Y%m%d-%H%M%S"), cfg, log=log
+            )
+            if ui_state:
+                ui_state.complete(job_id, result)
         except Exception as exc:  # noqa: BLE001 -- a worker must not die silently
             log(f"  post-processing failed: {type(exc).__name__}: {exc}")
+            if ui_state:
+                ui_state.fail(job_id, f"PDF 作成に失敗しました: {type(exc).__name__}: {exc}")
         finally:
             shutil.rmtree(work, ignore_errors=True)
 

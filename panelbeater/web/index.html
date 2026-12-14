@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>panelbeater | ScanSnap</title>
+  <style>
+    :root { color-scheme: light; --ink:#202b35; --muted:#667784; --line:#dce4e8; --paper:#f4f7f8; --white:#fff; --blue:#087f8c; --blue-dark:#05636d; --green:#197a50; --red:#b43b32; --amber:#a65c08; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif; }
+    header { background:#17343a; color:#fff; padding:28px max(22px,calc((100vw - 1080px)/2)); }
+    header .eyebrow { color:#a7d7d9; font-size:12px; letter-spacing:.12em; text-transform:uppercase; }
+    header h1 { margin:3px 0 0; font-size:28px; letter-spacing:-.03em; }
+    header p { margin:7px 0 0; color:#d1e1e2; }
+    main { max-width:1080px; margin:26px auto 64px; padding:0 20px; }
+    .notice { border:1px solid #e8c788; background:#fff8e8; color:#624515; border-radius:10px; padding:12px 15px; margin-bottom:18px; }
+    .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-bottom:18px; }
+    .card, section.panel { background:var(--white); border:1px solid var(--line); border-radius:12px; box-shadow:0 2px 8px #142a3310; }
+    .card { padding:17px 19px; min-height:105px; }
+    .label { color:var(--muted); font-size:13px; }
+    .value { margin-top:7px; font-size:20px; font-weight:650; overflow-wrap:anywhere; }
+    .subvalue { margin-top:2px; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+    .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#9ba8ad; margin-right:8px; }
+    .dot.ok { background:#24a26d; } .dot.bad { background:#ca5148; }
+    section.panel { padding:20px; margin-top:18px; }
+    .section-head { display:flex; align-items:center; justify-content:space-between; gap:15px; margin-bottom:16px; }
+    h2 { margin:0; font-size:19px; }
+    .section-note { color:var(--muted); font-size:13px; margin:4px 0 0; }
+    button, .button { appearance:none; border:0; border-radius:8px; padding:10px 15px; color:#fff; background:var(--blue); font:inherit; font-weight:650; cursor:pointer; text-decoration:none; }
+    button:hover, .button:hover { background:var(--blue-dark); }
+    button:disabled { opacity:.55; cursor:wait; }
+    button.secondary { background:#e9eff1; color:var(--ink); }
+    button.secondary:hover { background:#dce6e9; }
+    .fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+    label.field { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); }
+    input[type=text], input[type=number], select { width:100%; min-height:40px; padding:8px 10px; border:1px solid #cbd6db; border-radius:7px; background:#fff; color:var(--ink); font:inherit; }
+    .check { display:flex; align-items:center; gap:9px; min-height:40px; color:var(--ink); font-size:14px; }
+    .check input { width:17px; height:17px; accent-color:var(--blue); }
+    .actions { display:flex; align-items:center; gap:12px; margin-top:17px; }
+    .message { color:var(--muted); font-size:13px; min-height:20px; }
+    .message.error { color:var(--red); }
+    .message.success { color:var(--green); }
+    .table-wrap { overflow-x:auto; }
+    table { border-collapse:collapse; width:100%; min-width:520px; }
+    th,td { text-align:left; padding:11px 9px; border-bottom:1px solid #e7edef; }
+    th { color:var(--muted); font-size:12px; font-weight:600; }
+    td { font-size:14px; }
+    td a { color:var(--blue-dark); font-weight:600; }
+    .empty { color:var(--muted); padding:18px 8px; text-align:center; }
+    .pill { display:inline-block; padding:3px 9px; border-radius:999px; background:#edf1f3; color:#53646d; font-size:12px; }
+    .pill.completed { background:#e4f4eb; color:var(--green); }
+    .pill.failed { background:#fae9e7; color:var(--red); }
+    .pill.scanning,.pill.processing,.pill.queued { background:#fff1d9; color:var(--amber); }
+    footer { margin-top:22px; color:var(--muted); font-size:12px; text-align:center; }
+    @media(max-width:760px) { .grid,.fields { grid-template-columns:1fr 1fr; } header { padding:22px; } main { margin-top:18px; padding:0 14px; } section.panel { padding:16px; } }
+    @media(max-width:500px) { .grid,.fields { grid-template-columns:1fr; } .section-head { align-items:flex-start; flex-direction:column; } .section-head button { width:100%; } .actions { align-items:stretch; flex-direction:column; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">ScanSnap control panel</div>
+    <h1>panelbeater</h1>
+    <p>スキャナーの状態、設定、スキャン結果を管理します。</p>
+  </header>
+  <main>
+    <div class="notice">この Web UI にはログイン機能がありません。ローカル／LAN 内、または Cloudflare Access などで保護された経路だけに公開してください。</div>
+
+    <div class="grid" aria-live="polite">
+      <div class="card"><div class="label">スキャナー</div><div class="value"><span id="scanner-dot" class="dot"></span><span id="scanner-state">確認中</span></div><div class="subvalue" id="scanner-address">—</div></div>
+      <div class="card"><div class="label">接続方式</div><div class="value" id="transport">—</div><div class="subvalue" id="panel-state">—</div></div>
+      <div class="card"><div class="label">ADF</div><div class="value" id="paper-state">—</div><div class="subvalue" id="updated-at">—</div></div>
+    </div>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><h2>スキャン</h2><p class="section-note">本体の Scan ボタンからのスキャンも引き続き使えます。</p></div>
+        <button id="scan-button" type="button">今すぐスキャン</button>
+      </div>
+      <div id="scan-message" class="message" role="status"></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><h2>設定</h2><p class="section-note">一部の設定は保存後に panelbeater の再起動が必要です。</p></div>
+      </div>
+      <form id="settings-form">
+        <div class="fields">
+          <label class="field">接続方式<select name="transport"><option value="auto">自動</option><option value="network">Wi-Fi / ネットワーク</option><option value="usb">USB</option></select></label>
+          <label class="field">スキャナーの IP アドレス<input name="scanner" type="text" maxlength="255" placeholder="auto または IP アドレス"></label>
+          <label class="field">パネルに表示する名前<input name="name" type="text" maxlength="80"></label>
+          <label class="field">解像度<select name="resolution"><option>150</option><option>200</option><option>300</option><option>600</option></select></label>
+          <label class="field">USB の画像モード<select name="mode"><option value="color">カラー</option><option value="gray">グレースケール</option><option value="lineart">白黒</option></select></label>
+          <label class="field">最大シート数<input name="max_sheets" type="number" min="1" max="100"></label>
+          <label class="field">空白面の判定しきい値<input name="blank_threshold" type="number" min="0" max="1" step="0.05"></label>
+          <label class="field">登録間隔（秒）<input name="interval" type="number" min="5" max="60"></label>
+          <label class="field">パネル消灯まで（分）<input name="dim_after" type="number" min="0" max="480"></label>
+          <label class="field">USB スリープタイマー（分）<input name="dim_timer" type="number" min="0" max="224"></label>
+          <label class="check"><input name="simplex" type="checkbox">片面スキャン（USB）</label>
+          <label class="check"><input name="pdf" type="checkbox">PDF にまとめる</label>
+          <label class="check"><input name="blank_removal" type="checkbox">空白面を除去する</label>
+        </div>
+        <div class="actions"><button type="submit">設定を保存</button><span id="settings-message" class="message" role="status"></span></div>
+        <p class="section-note">保存先: <code id="output-dir">—</code>（設定ファイルで変更できます）</p>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="section-head"><div><h2>最近のジョブ</h2><p class="section-note">本体ボタンと Web UI からのスキャンを表示します。</p></div><button class="secondary" id="refresh-button" type="button">更新</button></div>
+      <div class="table-wrap"><table><thead><tr><th>開始</th><th>開始元</th><th>状態</th><th>結果</th></tr></thead><tbody id="jobs-body"><tr><td class="empty" colspan="4">ジョブはありません</td></tr></tbody></table></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head"><div><h2>スキャン済み PDF</h2><p class="section-note">完了した PDF をスキャン出力フォルダーから表示します。</p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>ファイル名</th><th>更新日時</th><th>サイズ</th><th></th></tr></thead><tbody id="scans-body"><tr><td class="empty" colspan="4">PDF はありません</td></tr></tbody></table></div>
+    </section>
+    <footer>panelbeater · iX1500 向け Linux ScanSnap daemon</footer>
+  </main>
+  <script>
+    const $ = (selector) => document.querySelector(selector);
+    const form = $('#settings-form');
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    async function api(path, options) {
+      const response = await fetch(path, {cache:'no-store', ...options});
+      const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
+      if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+      return data;
+    }
+    function setMessage(selector, text, kind='') {
+      const el = $(selector); el.textContent = text; el.className = `message ${kind}`;
+    }
+    async function loadStatus() {
+      try {
+        const s = await api('/api/status');
+        const dot = $('#scanner-dot');
+        const reachable = s.reachable === true;
+        dot.className = `dot ${reachable ? 'ok' : s.reachable === false ? 'bad' : ''}`;
+        $('#scanner-state').textContent = reachable ? '接続中' : s.reachable === false ? '未接続' : '確認中';
+        $('#scanner-address').textContent = s.scanner || '自動検出';
+        $('#transport').textContent = ({network:'Wi-Fi / ネットワーク',usb:'USB',auto:'自動'})[s.transport] || s.transport || '—';
+        $('#panel-state').textContent = s.scanning ? 'スキャン中' : s.registered === false ? 'パネル登録待ち' : s.panel_asleep ? 'パネル消灯中' : '待機中';
+        $('#paper-state').textContent = s.paper_loaded === true ? '原稿あり' : s.paper_loaded === false ? '原稿なし' : '状態不明';
+        $('#updated-at').textContent = s.updated_at ? `状態確認: ${new Date(s.updated_at).toLocaleTimeString()}` : '状態確認中';
+        $('#scan-button').disabled = Boolean(s.scanning);
+      } catch (error) { setMessage('#scan-message', `状態を取得できません: ${error.message}`, 'error'); }
+    }
+    async function loadSettings() {
+      try {
+        const s = await api('/api/settings');
+        for (const [key,value] of Object.entries(s)) {
+          const field = form.elements.namedItem(key);
+          if (!field) continue;
+          if (field.type === 'checkbox') field.checked = Boolean(value);
+          else field.value = value;
+        }
+        $('#output-dir').textContent = s.output_dir || '—';
+      } catch (error) { setMessage('#settings-message', `設定を取得できません: ${error.message}`, 'error'); }
+    }
+    const jobLabels = {queued:'開始待ち',scanning:'スキャン中',processing:'PDF 作成中',completed:'完了',failed:'失敗'};
+    async function loadJobs() {
+      const jobs = await api('/api/jobs');
+      const body = $('#jobs-body');
+      if (!jobs.length) { body.innerHTML = '<tr><td class="empty" colspan="4">ジョブはありません</td></tr>'; return; }
+      body.innerHTML = jobs.map(job => `<tr><td>${escapeHtml(job.started_at || job.created_at)}</td><td>${escapeHtml(job.source)}</td><td><span class="pill ${escapeHtml(job.status)}">${jobLabels[job.status] || escapeHtml(job.status)}</span></td><td>${job.file ? (job.file_url ? `<a href="${escapeHtml(job.file_url)}">${escapeHtml(job.file)}</a>` : escapeHtml(job.file)) : escapeHtml(job.error || '—')}</td></tr>`).join('');
+    }
+    function formatBytes(size) {
+      if (size < 1024) return `${size} B`;
+      if (size < 1024*1024) return `${(size/1024).toFixed(1)} KB`;
+      return `${(size/1024/1024).toFixed(1)} MB`;
+    }
+    async function loadScans() {
+      const scans = await api('/api/scans');
+      const body = $('#scans-body');
+      if (!scans.length) { body.innerHTML = '<tr><td class="empty" colspan="4">PDF はありません</td></tr>'; return; }
+      body.innerHTML = scans.map(scan => `<tr><td>${escapeHtml(scan.name)}</td><td>${escapeHtml(new Date(scan.modified_at).toLocaleString())}</td><td>${formatBytes(scan.size)}</td><td><a href="${escapeHtml(scan.url)}">ダウンロード</a></td></tr>`).join('');
+    }
+    async function refresh() {
+      await loadStatus();
+      try { await Promise.all([loadJobs(),loadScans()]); } catch (error) { setMessage('#scan-message', error.message, 'error'); }
+    }
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const values = {};
+      for (const key of ['transport','scanner','name','resolution','mode','max_sheets','blank_threshold','interval','dim_after','dim_timer']) values[key] = form.elements.namedItem(key).value;
+      for (const key of ['simplex','pdf','blank_removal']) values[key] = form.elements.namedItem(key).checked;
+      const button = form.querySelector('button[type=submit]'); button.disabled = true;
+      try {
+        const result = await api('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
+        setMessage('#settings-message', result.restart_required ? '保存しました。一部の設定は反映に再起動が必要です。' : '設定を保存しました。','success');
+        await loadSettings();
+      } catch (error) { setMessage('#settings-message', error.message, 'error'); }
+      finally { button.disabled = false; }
+    });
+    $('#scan-button').addEventListener('click', async () => {
+      if (!confirm('ADF に原稿をセットしてスキャンを開始しますか？')) return;
+      const button = $('#scan-button'); button.disabled = true;
+      try { const job = await api('/api/scan',{method:'POST'}); setMessage('#scan-message',`スキャンを受け付けました（ジョブ ${job.id}）。`,'success'); }
+      catch (error) { setMessage('#scan-message',error.message,'error'); }
+      finally { await refresh(); button.disabled = false; }
+    });
+    $('#refresh-button').addEventListener('click',refresh);
+    loadSettings().then(refresh);
+    setInterval(refresh,4000);
+  </script>
+</body>
+</html>

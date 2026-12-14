@@ -99,6 +99,11 @@ DEFAULTS: dict[str, str] = {
     # The 32-hex id the panel acts as. Read from the scanner's profiles when
     # blank, which is almost always right.
     "user_id": "",
+    # 初期版の Web UI にはログイン機能がないため、信頼できる LAN / proxy を
+    # 明示的に選ばない限り loopback だけで待ち受ける。
+    "webui_host": "127.0.0.1",
+    "webui_port": "8765",
+    "webui_allowed_hosts": "localhost,127.0.0.1,[::1]",
 }
 
 
