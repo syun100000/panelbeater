@@ -46,10 +46,30 @@ def test_web_scan_job_moves_through_queued_scanning_and_processing(tmp_path):
     assert state.status_payload()["scanning"] is False
     assert state.jobs_payload()[0]["status"] == "processing"
 
-    result = tmp_path / "scan.pdf"
+    result = state.cfg.output_dir / "scan.pdf"
+    result.parent.mkdir(parents=True)
+    result.write_bytes(b"%PDF test")
     state.complete(queued["id"], result)
     assert state.jobs_payload()[0]["file"] == "scan.pdf"
+    assert state.jobs_payload()[0]["file_url"] == "/api/scans/scan.pdf"
     assert state.jobs_payload()[0]["status"] == "completed"
+
+    jpeg_job = state.request_scan()
+    assert state.take_scan_request() == jpeg_job["id"]
+    assert state.start_scan("Web UI", jpeg_job["id"]) == jpeg_job["id"]
+    jpeg = state.cfg.output_dir / "page-01.jpg"
+    jpeg.write_bytes(b"jpeg")
+    state.complete(jpeg_job["id"], jpeg)
+    assert state.jobs_payload()[0]["file"] == "page-01.jpg"
+    assert state.jobs_payload()[0]["file_url"] is None
+
+    outside = tmp_path / "outside.pdf"
+    outside.write_bytes(b"%PDF test")
+    outside_job = state.request_scan()
+    assert state.take_scan_request() == outside_job["id"]
+    assert state.start_scan("Web UI", outside_job["id"]) == outside_job["id"]
+    state.complete(outside_job["id"], outside)
+    assert state.jobs_payload()[0]["file_url"] is None
 
 
 def test_settings_are_validated_and_saved_atomically(tmp_path):

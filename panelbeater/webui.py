@@ -132,6 +132,7 @@ class WebState:
                 "started_at": None,
                 "finished_at": None,
                 "file": None,
+                "file_url": None,
                 "error": None,
             }
             self.jobs.appendleft(job)
@@ -164,6 +165,7 @@ class WebState:
                     "started_at": None,
                     "finished_at": None,
                     "file": None,
+                    "file_url": None,
                     "error": None,
                 }
                 self.jobs.appendleft(job)
@@ -193,6 +195,7 @@ class WebState:
                 else:
                     job["status"] = "completed"
                     job["file"] = path.name
+                    job["file_url"] = self._download_url(path)
                 job["finished_at"] = _now()
             if self.active_job_id == job_id:
                 self.active_job_id = None
@@ -308,6 +311,18 @@ class WebState:
             if path.parent != root or not path.is_file():
                 return None
             return path
+        except OSError:
+            return None
+
+    def _download_url(self, path: Path) -> str | None:
+        if path.suffix.lower() != ".pdf":
+            return None
+        try:
+            root = self.cfg.output_dir.resolve(strict=True)
+            resolved = path.resolve(strict=True)
+            if resolved.parent != root or not resolved.is_file():
+                return None
+            return "/api/scans/" + quote(resolved.name)
         except OSError:
             return None
 

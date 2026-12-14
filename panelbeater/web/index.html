@@ -160,7 +160,7 @@
       const jobs = await api('/api/jobs');
       const body = $('#jobs-body');
       if (!jobs.length) { body.innerHTML = '<tr><td class="empty" colspan="4">ジョブはありません</td></tr>'; return; }
-      body.innerHTML = jobs.map(job => `<tr><td>${escapeHtml(job.started_at || job.created_at)}</td><td>${escapeHtml(job.source)}</td><td><span class="pill ${escapeHtml(job.status)}">${jobLabels[job.status] || escapeHtml(job.status)}</span></td><td>${job.file ? `<a href="/api/scans/${encodeURIComponent(job.file)}">${escapeHtml(job.file)}</a>` : escapeHtml(job.error || '—')}</td></tr>`).join('');
+      body.innerHTML = jobs.map(job => `<tr><td>${escapeHtml(job.started_at || job.created_at)}</td><td>${escapeHtml(job.source)}</td><td><span class="pill ${escapeHtml(job.status)}">${jobLabels[job.status] || escapeHtml(job.status)}</span></td><td>${job.file ? (job.file_url ? `<a href="${escapeHtml(job.file_url)}">${escapeHtml(job.file)}</a>` : escapeHtml(job.file)) : escapeHtml(job.error || '—')}</td></tr>`).join('');
     }
     function formatBytes(size) {
       if (size < 1024) return `${size} B`;
